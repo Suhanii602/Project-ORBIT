@@ -3,6 +3,7 @@ import ThreeGlobe from 'three-globe';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import * as satellite from 'satellite.js';
 import './style.css';
+import { createAskPanel } from './askAi';
 
 const EARTH_RADIUS_KM = 6371;
 const EARTH_IMG = '/earth.jpg';
@@ -46,6 +47,8 @@ let screen: Screen = 'home';
 let prevScreen: Screen = 'home';
 let viewMode: '3d' | '2d' = '3d';
 let sheetOpen = false;
+let sheetCollapsed = false;
+let sheetTouching = false;
 let sheetTab: 'info' | 'orbit' = 'info';
 let detailTab: 'overview' | 'orbit' | 'technical' = 'overview';
 let orbitFilter: OrbitFilter = 'ALL';
@@ -97,7 +100,8 @@ controls.zoomSpeed = 0.7;
 function applyViewOffset() {
   const W = window.innerWidth;
   const H = window.innerHeight;
-  if (sheetOpen && viewMode === '3d') camera.setViewOffset(W, H, 0, H * 0.22, W, H);
+  if (sheetOpen && viewMode === '3d')
+    camera.setViewOffset(W, H, 0, H * (sheetCollapsed ? 0.06 : 0.23), W, H);
   else camera.clearViewOffset();
   camera.updateProjectionMatrix();
 }
@@ -195,7 +199,7 @@ function mapGeom() {
   const H = window.innerHeight;
   const mh = Math.min(H * 0.5, W * 0.9);
   const sc = mh / 180;
-  const cy = H * (sheetOpen ? 0.3 : 0.5);
+  const cy = H * (sheetOpen ? (sheetCollapsed ? 0.42 : 0.27) : 0.5);
   return { W, H, sc, mw: 360 * sc, top: cy - mh / 2 };
 }
 function xy2d(lat: number, lon: number, g: ReturnType<typeof mapGeom>): [number, number] {
@@ -370,21 +374,29 @@ styleEl.textContent = `
 .ob-chip{padding:10px 14px;border-radius:14px;border:1px solid #1d4660;background:rgba(8,20,36,.92);font-size:14px;min-width:0;max-width:75%;pointer-events:auto;display:flex;align-items:center;gap:10px;}
 .ob-chip b{font-weight:500;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
 .ob-chip em{font-style:normal;font-size:12px;color:#8ba3bd;display:block;}
-.ob-home.sheet .ob-top,.ob-home.sheet .ob-side,.ob-home.sheet .ob-bottom{display:none;}
+.ob-home.sheet .ob-top,.ob-home.sheet .ob-side,.ob-home.sheet .ob-bar{display:none;}
+.ob-home.sheet .ob-bottom{bottom:auto;right:auto;top:calc(env(safe-area-inset-top,0px) + 80px);}
+.ob-sheet{transition:transform .2s ease;}
+.ob-dragzone{flex:0 0 auto;touch-action:none;}
+.ob-sheet .ob-grab{width:100%;height:22px;margin:0 0 4px;background:linear-gradient(#2b4b66,#2b4b66) center / 44px 4px no-repeat;cursor:grab;}
+.ob-sheet.collapsed .ob-sheet-scroll{display:none;}
+.ob-sheet.collapsed .ob-tabs2{display:none;}
+.ob-sheet.collapsed .ob-grab{height:34px;margin:0;}
+.ob-sheet.collapsed{padding-top:6px;}
 .ob-home.sheet .ob-chipbar{display:flex;}
 
 .ob-label{position:absolute;left:0;top:0;display:none;align-items:center;gap:8px;margin:-15px 0 0 -15px;pointer-events:none;z-index:2;}
 .ob-label .ring{width:30px;height:30px;border-radius:50%;border:2px solid #19c3f0;background:rgba(25,195,240,.18);box-shadow:0 0 12px #19c3f0;}
 .ob-label .txt{padding:6px 10px;border-radius:8px;border:1px solid #1d4660;background:rgba(8,20,36,.92);font-size:12.5px;white-space:nowrap;}
 
-.ob-sheet{position:absolute;left:0;right:0;bottom:0;max-height:62vh;display:none;flex-direction:column;pointer-events:auto;
+.ob-sheet{position:absolute;left:0;right:0;bottom:0;max-height:46vh;display:none;flex-direction:column;pointer-events:auto;
   background:linear-gradient(180deg,#0a1626,#06101e);border-top:1px solid #1d4660;border-radius:22px 22px 0 0;
   padding:10px 16px calc(env(safe-area-inset-bottom,0px) + 14px);box-shadow:0 -10px 40px rgba(0,0,0,.55);}
 .ob-grab{width:44px;height:4px;border-radius:2px;background:#2b4b66;margin:0 auto 12px;flex:0 0 auto;}
 .ob-tabs2{display:flex;gap:10px;flex:0 0 auto;margin-bottom:12px;}
 .ob-tabs2 button{flex:1;height:42px;border-radius:12px;border:1px solid #1d3f58;background:rgba(10,24,42,.9);font-size:14.5px;}
 .ob-tabs2 button.on{border-color:#7b6cff;background:rgba(123,108,255,.18);}
-.ob-sheet-scroll{overflow-y:auto;flex:1;min-height:0;}
+.ob-sheet-scroll{overflow-y:auto;flex:1;min-height:0;overscroll-behavior:contain;touch-action:pan-y;}
 .ob-selchips{display:flex;gap:8px;overflow-x:auto;margin-bottom:10px;}
 .ob-selchips:empty{display:none;}
 .ob-selchips button{flex:0 0 auto;padding:6px 12px;border-radius:14px;border:1px solid #1d3f58;background:rgba(10,24,42,.9);font-size:12.5px;white-space:nowrap;}
@@ -506,11 +518,14 @@ root.innerHTML = `
 <div class="ob-label" id="ob-label"><i class="ring"></i><span class="txt"></span></div>
 
 <div class="ob-sheet" id="ob-sheet">
-  <div class="ob-grab"></div>
-  <div class="ob-tabs2"><button data-t="info" class="on">Info</button><button data-t="orbit">Orbit</button></div>
+  <div class="ob-dragzone" id="ob-dragzone">
+    <div class="ob-grab"></div>
+    <div class="ob-tabs2"><button data-t="info" class="on">Info</button><button data-t="orbit">Orbit</button></div>
+  </div>
   <div class="ob-sheet-scroll">
     <div class="ob-selchips" id="ob-selchips"></div>
     <div id="ob-sheet-body"></div>
+    <button class="ob-btn ghost" id="ob-ask" style="display:none;margin-bottom:8px">✦ Ask AI about this satellite</button>
     <button class="ob-btn ghost" id="ob-viewdet">View details</button>
   </div>
 </div>
@@ -537,6 +552,7 @@ root.innerHTML = `
   <div class="ob-dscroll" id="ob-dscroll">
     <div id="ob-dhead"></div>
     <div id="ob-dstats"></div>
+    <button class="ob-btn ghost" id="ob-ask2" style="display:none;margin:10px 0">✦ Ask AI about this satellite</button>
     <div class="ob-dtabs" id="ob-dtabs"><button data-t="overview" class="on">Overview</button><button data-t="orbit">Orbit</button><button data-t="technical">Technical</button></div>
     <div id="ob-dtab"></div>
   </div>
@@ -821,6 +837,8 @@ function go(sc: Screen) {
 function layout() {
   if (screen === 'detail' && !primary) screen = prevScreen === 'detail' ? 'home' : prevScreen;
   sheetOpen = screen === 'home' && selectedSet.size > 0 && !!primary;
+  if (!sheetOpen) sheetCollapsed = false;
+  sheetEl.classList.toggle('collapsed', sheetCollapsed);
   homeEl.classList.toggle('hide', screen !== 'home');
   homeEl.classList.toggle('sheet', sheetOpen);
   satsEl.style.display = screen === 'sats' ? 'flex' : 'none';
@@ -838,6 +856,7 @@ function layout() {
   }
   if (sheetOpen) renderSheet();
   if (screen === 'detail') renderDetail();
+  syncAsk();
   draw2d();
 }
 
@@ -960,6 +979,32 @@ function setObserver(lat: number, lon: number) {
 // sheet / detail interactions
 $('ob-close').addEventListener('click', () => setSelection([], false));
 $('ob-viewdet').addEventListener('click', () => go('detail'));
+
+// Gemini trivia panel (opened from the "Ask AI" buttons in the sheet / detail screen)
+const askPanel = createAskPanel({ mobile: true });
+if (askPanel.enabled) {
+  $('ob-ask').style.display = 'block';
+  $('ob-ask2').style.display = 'block';
+}
+$('ob-ask').addEventListener('click', () => askPanel.open());
+$('ob-ask2').addEventListener('click', () => askPanel.open());
+
+// Keeps the Gemini panel in step with the selected satellite (sheet or detail screen only).
+function syncAsk() {
+  const s = sheetOpen || screen === 'detail' ? primary : null;
+  askPanel.setSatellite(
+    s
+      ? {
+          name: s.name,
+          norad: String(s.satrec.satnum),
+          altKm: s.altKm,
+          speedKms: s.speedKms,
+          inclinationDeg: (s.satrec.inclo * 180) / Math.PI,
+          periodMin: periodMinutes(s),
+        }
+      : null
+  );
+}
 $('ob-back').addEventListener('click', () => go(prevScreen === 'detail' ? 'home' : prevScreen));
 $('ob-track').addEventListener('click', () => {
   if (primary) focusOn(primary);
@@ -969,9 +1014,127 @@ sheetEl.querySelector('.ob-tabs2')!.addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest('button') as HTMLElement | null;
   if (!b) return;
   sheetTab = b.dataset.t as 'info' | 'orbit';
+  setCollapsed(false);
   sheetEl.querySelectorAll('.ob-tabs2 button').forEach((x) => x.classList.toggle('on', x === b));
   renderSheet();
 });
+
+// ---- sheet gesture ----
+// Taps on the canvas/map right after touching the sheet are ignored (see handleTap).
+let sheetGestureUntil = 0;
+const markSheetGesture = () => {
+  sheetGestureUntil = performance.now() + 600;
+};
+[
+  'pointerdown', 'pointermove', 'pointerup', 'pointercancel',
+  'touchstart', 'touchmove', 'touchend', 'touchcancel', 'click',
+].forEach((ev) => sheetEl.addEventListener(ev, markSheetGesture, { passive: true }));
+const sheetGestureActive = () => performance.now() < sheetGestureUntil;
+
+// don't re-render the sheet while a finger is on it
+const releaseTouching = () => {
+  setTimeout(() => (sheetTouching = false), 300);
+};
+sheetEl.addEventListener('pointerdown', () => (sheetTouching = true), { passive: true });
+sheetEl.addEventListener('pointerup', releaseTouching);
+sheetEl.addEventListener('pointercancel', releaseTouching);
+
+// collapsed = only the little handle stays visible; the satellite stays selected
+function setCollapsed(v: boolean) {
+  sheetCollapsed = v;
+  sheetEl.classList.toggle('collapsed', v);
+  applyViewOffset();
+  draw2d();
+}
+$('ob-chip').addEventListener('click', () => setCollapsed(!sheetCollapsed));
+
+const COLLAPSE_DIST = 50;
+
+// 1) handle + tabs area: pointer events with pointer capture (works for touch and mouse)
+const dragZone = $('ob-dragzone');
+let drag = { id: -1, y: 0, active: false, moved: false };
+const offsetFor = (dy: number) =>
+  sheetCollapsed ? Math.min(0, Math.max(dy, -80)) : Math.max(0, dy);
+
+dragZone.addEventListener('pointerdown', (e: PointerEvent) => {
+  drag = { id: e.pointerId, y: e.clientY, active: true, moved: false };
+});
+dragZone.addEventListener('pointermove', (e: PointerEvent) => {
+  if (!drag.active || e.pointerId !== drag.id) return;
+  const dy = e.clientY - drag.y;
+  if (!drag.moved && Math.abs(dy) > 8) {
+    drag.moved = true;
+    try {
+      dragZone.setPointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    sheetEl.style.transition = 'none';
+  }
+  if (drag.moved) sheetEl.style.transform = `translateY(${offsetFor(dy)}px)`;
+});
+dragZone.addEventListener('pointerup', (e: PointerEvent) => {
+  if (!drag.active || e.pointerId !== drag.id) return;
+  const dy = e.clientY - drag.y;
+  const moved = drag.moved;
+  drag.active = false;
+  drag.moved = false;
+  sheetEl.style.transition = '';
+  sheetEl.style.transform = '';
+  if (moved) {
+    if (!sheetCollapsed && dy > COLLAPSE_DIST) setCollapsed(true);
+    else if (sheetCollapsed && dy < -30) setCollapsed(false);
+  } else if ((e.target as HTMLElement).closest('.ob-grab')) {
+    setCollapsed(!sheetCollapsed);
+  }
+});
+dragZone.addEventListener('pointercancel', () => {
+  drag.active = false;
+  drag.moved = false;
+  sheetEl.style.transition = '';
+  sheetEl.style.transform = '';
+});
+
+// 2) content area: swipe down when scrolled to the top
+const sheetScroll = sheetEl.querySelector('.ob-sheet-scroll') as HTMLElement;
+let td = { y: 0, drag: false, on: false };
+sheetScroll.addEventListener(
+  'touchstart',
+  (e: TouchEvent) => {
+    sheetTouching = true;
+    td = { y: e.touches[0].clientY, drag: false, on: true };
+  },
+  { passive: true }
+);
+sheetScroll.addEventListener(
+  'touchmove',
+  (e: TouchEvent) => {
+    if (!td.on) return;
+    const dy = e.touches[0].clientY - td.y;
+    if (!td.drag) {
+      if (!(dy > 8 && sheetScroll.scrollTop <= 0)) return;
+      td.drag = true;
+      sheetEl.style.transition = 'none';
+    }
+    e.preventDefault();
+    sheetEl.style.transform = `translateY(${Math.max(0, dy)}px)`;
+  },
+  { passive: false }
+);
+const endTouch = (e: TouchEvent) => {
+  releaseTouching();
+  if (!td.on) return;
+  td.on = false;
+  const dy = (e.changedTouches[0] ? e.changedTouches[0].clientY : td.y) - td.y;
+  const was = td.drag;
+  td.drag = false;
+  sheetEl.style.transition = '';
+  sheetEl.style.transform = '';
+  if (was && dy > COLLAPSE_DIST) setCollapsed(true);
+};
+sheetScroll.addEventListener('touchend', endTouch);
+sheetScroll.addEventListener('touchcancel', endTouch);
+
 $('ob-dtabs').addEventListener('click', (e) => {
   const b = (e.target as HTMLElement).closest('button') as HTMLElement | null;
   if (!b) return;
@@ -1170,15 +1333,17 @@ function update() {
     }
     k++;
   }
-  (selPoint.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  const selAttr = selPoint.geometry.attributes.position as THREE.BufferAttribute | undefined;
+  if (selAttr) selAttr.needsUpdate = true; // empty until something is selected
   if (selectedSet.size > 0 && Date.now() - lastRing > 10000) buildOrbitLines();
   refreshPanels();
 }
 
 function refreshPanels() {
   updateHome();
-  if (sheetOpen) renderSheet();
+  if (sheetOpen && !sheetTouching) renderSheet();
   if (screen === 'detail') renderDetail();
+  syncAsk();
   renderList(false);
   draw2d();
 }
@@ -1337,6 +1502,7 @@ function pickAt2d(px: number, py: number): number {
 }
 
 function handleTap(i: number) {
+  if (sheetGestureActive()) return; // tail end of a swipe on the sheet, not a real tap
   if (i >= 0) {
     if (multiMode) toggleInSelection(sats[i], false);
     else setSelection([sats[i]], false);

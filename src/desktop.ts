@@ -12,6 +12,7 @@ import {
 } from 'cesium';
 import * as satellite from 'satellite.js';
 import './style.css';
+import { createAskPanel } from './askAi';
 
 const token = import.meta.env.VITE_CESIUM_TOKEN;
 if (token) Ion.defaultAccessToken = token;
@@ -520,9 +521,18 @@ document.body.appendChild(info);
 function updateTopHud() {
   if (!primary || !primary.ok) {
     topHud.style.display = 'none';
+    askPanel.setSatellite(null);
     return;
   }
   const s = primary;
+  askPanel.setSatellite({               // add this block
+    name: s.name,
+    norad: String(s.satrec.satnum),
+    altKm: s.altKm,
+    speedKms: s.speedKms,
+    inclinationDeg: (s.satrec.inclo * 180) / Math.PI,
+    periodMin: periodMinutes(s),
+  });
   topHud.style.display = 'flex';
   topHudName.textContent = s.name;
   topHudRows.innerHTML =
@@ -536,6 +546,7 @@ passesBox.style.cssText =
   'position:absolute;top:56px;right:12px;z-index:5;display:none;' +
   'max-height:55vh;overflow:auto;' + BOX;
 document.body.appendChild(passesBox);
+const askPanel = createAskPanel();
 
 // UTC clock (top center)
 const clockBox = document.createElement('div');
