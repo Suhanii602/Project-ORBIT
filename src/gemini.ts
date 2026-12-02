@@ -12,7 +12,15 @@ export interface Turn {
 }
 
 const KEY = import.meta.env.VITE_GEMINI_KEY as string | undefined;
-const MODEL = (import.meta.env.VITE_GEMINI_MODEL as string | undefined) || 'gemini-3.8-flash';
+const PRIMARY = (import.meta.env.VITE_GEMINI_MODEL as string | undefined) || 'gemini-3.8-flash';
+// If the main model is overloaded (503), these are tried in order. Override with VITE_GEMINI_FALLBACK.
+const FALLBACKS = (
+  (import.meta.env.VITE_GEMINI_FALLBACK as string | undefined) || 'gemini-3.5-flash-lite,gemini-3.1-flash-lite'
+)
+  .split(',')
+  .map((m) => m.trim())
+  .filter(Boolean);
+const MODELS = [PRIMARY, ...FALLBACKS.filter((m) => m !== PRIMARY)];
 export const geminiEnabled = !!KEY;
 
 export async function askGemini(sat: SatFacts, history: Turn[], question: string): Promise<string> {
@@ -36,19 +44,22 @@ export async function askGemini(sat: SatFacts, history: Turn[], question: string
     generationConfig: { maxOutputTokens: 1000 },
   });
 
+  // Try each model in turn. Temporary errors (429/500/503) get one quick retry, then we move on.
   let res: Response | null = null;
-  for (let attempt = 0; attempt < 4; attempt++) {
-    res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY },
-        body,
-      }
-    );
-    // Retry only on temporary errors: rate limit (429), server error (500), overloaded (503)
-    if (![429, 500, 503].includes(res.status)) break;
-    await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt)); // waits 1s, 2s, 4s, 8s
+  for (const model of MODELS) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': KEY },
+          body,
+        }
+      );
+      if (![429, 500, 503].includes(res.status)) break;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 1500));
+    }
+    if (res && ![429, 500, 503].includes(res.status)) break; // success or a real error: stop trying
   }
 
   if (!res || !res.ok) {
