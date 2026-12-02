@@ -50,11 +50,22 @@ export function createAskPanel(opts: { mobile?: boolean } = {}) {
   send.style.cssText =
     'padding:8px 12px;border-radius:8px;border:0;background:#19c3f0;color:#02060f;cursor:pointer;';
   form.append(input, send);
-  root.append(titleRow, log, chips, form);
+  const notice = document.createElement('div');
+  notice.style.cssText = 'display:none;font-size:13px;color:#ffcf6b;line-height:1.4;';
+  notice.textContent =
+    'Gemini is not available: no API key was found in this build. Add VITE_GEMINI_KEY in your hosting ' +
+    'environment variables, then redeploy.';
+  root.append(titleRow, notice, log, chips, form);
   document.body.appendChild(root);
 
   function render() {
-    root.style.display = geminiEnabled && sat && wanted ? 'block' : 'none';
+    // With no key we still show a short note (on desktop) so a missing key is easy to spot.
+    root.style.display = sat && wanted ? 'block' : 'none';
+    const on = geminiEnabled;
+    notice.style.display = on ? 'none' : 'block';
+    log.style.display = on ? 'flex' : 'none';
+    chips.style.display = on ? 'flex' : 'none';
+    form.style.display = on ? 'flex' : 'none';
   }
 
   function bubble(text: string, mine: boolean) {
